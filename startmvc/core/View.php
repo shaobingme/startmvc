@@ -209,6 +209,16 @@ class view{
 	 */
 	public function fetch($name='', $data=[], $withLayout=null)
 	{
+		// 旧版允许 display($data) 单参数传数据数组，新版必须显式给模板名；
+		// 不拦截的话错误会落在 getTemplatePaths() 的 pathinfo() 上，
+		// 报"must be of type string, array given"，完全看不出是调用姿势不对
+		if (is_array($name)) {
+			throw new \InvalidArgumentException(
+				'display()/fetch() 第一个参数是模板名，不能传数据数组；'
+				. '请改用两参数形式：display($tpl, $data)'
+			);
+		}
+
 		$content = $this->renderTemplate($name, $data);
 
 		if ($withLayout !== false && $this->tpl_layout !== '') {
