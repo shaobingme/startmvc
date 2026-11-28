@@ -321,8 +321,6 @@ class DbCache
             return 0;
         }
 
-        // 旧命名 {md5}-{epoch}.cache：升级残留，直接回收
-        $legacyPattern = '/^[0-9a-f]{32}-' . self::EPOCH_PATTERN . preg_quote(self::CACHE_SUFFIX, '/') . '$/';
         // 当前命名 {md5}.cache：按内容里的 finish 判过期
         $currentPattern = '/^[0-9a-f]{32}' . preg_quote(self::CACHE_SUFFIX, '/') . '$/';
         $tmpMark = self::CACHE_SUFFIX . '.';
@@ -336,13 +334,6 @@ class DbCache
             }
 
             $file = $dir . DIRECTORY_SEPARATOR . $base;
-
-            if (preg_match($legacyPattern, $base)) {
-                if (@unlink($file)) {
-                    $removed++;
-                }
-                continue;
-            }
 
             if (preg_match($currentPattern, $base)) {
                 $raw = @file_get_contents($file);

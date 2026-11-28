@@ -13,12 +13,10 @@ namespace startmvc\core;
 /**
  * 请求对象
  *
- * 双态调用设计（实例 API 声明为 private，类外经魔术方法分发）：
- *   - 实例调用（推荐）：$request->method() —— 读取构造时捕获的请求快照，
- *     支持测试注入模拟数据、_method 伪装、中间件属性袋；
- *     App::run 创建的唯一实例贯穿中间件管道，并注入控制器/闭包方法签名
- *   - 静态调用（兼容）：Request::method() —— 经 __callStatic 基于当前
- *     超全局变量构造临时实例，行为与历史版本一致，保留给存量代码
+ * 实例 API 声明为 private，类外统一经 __call 魔术方法分发：
+ * 控制器用 $this->request->method()，全局场景用 Request::current()->method()
+ * 或助手 input()/request()。App::run 创建的唯一实例贯穿中间件管道，
+ * 并注入控制器/闭包方法签名，支持测试注入模拟数据、_method 伪装、中间件属性袋。
  *
  * @method string uri() 原始 REQUEST_URI（含查询串）
  * @method string path() 解析后的路由路径（已剥离查询串/入口文件/URL后缀）
@@ -85,28 +83,6 @@ class Request
         $this->server = $server ?? $_SERVER;
         $this->get = $get ?? $_GET;
         $this->post = $post ?? $_POST;
-    }
-
-    /* ==================== 魔术分发 ==================== */
-
-    /**
-     * 静态调用兼容层：Request::isAjax() 等旧式静态调用
-     *
-     * 每次调用基于当前超全局变量构造临时实例，保持"实时读取"的旧有行为
-     * （框架内 Csrf/Cookie/Controller 及存量用户代码依赖此入口）
-     *
-     * @param string $name 方法名
-     * @param array $arguments 参数
-     * @return mixed
-     * @throws \BadMethodCallException 方法不存在时
-     */
-    public static function __callStatic($name, $arguments)
-    {
-        $request = new static();
-        if (!method_exists($request, $name)) {
-            throw new \BadMethodCallException('调用不存在的方法: Request::' . $name . '()');
-        }
-        return $request->{$name}(...$arguments);
     }
 
     /**
@@ -180,15 +156,6 @@ class Request
     private function route($key = null, $default = null)
     {
         $context = $this->routeContext;
-        if (empty($context)) {
-            // 兼容层：常量仍可能被存量代码或模板直接读取，
-            // 注意 define() 只在首次定义时生效，无法反映同一进程内的多次路由解析
-            $context = [
-                'module' => defined('MODULE') ? MODULE : null,
-                'controller' => defined('CONTROLLER') ? CONTROLLER : null,
-                'action' => defined('ACTION') ? ACTION : null,
-            ];
-        }
 
         if ($key === null) {
             return $context;
@@ -200,7 +167,7 @@ class Request
      * 读取当前请求的路由上下文（静态入口）
      *
      * 供 lang() 等无法注入 Request 的全局函数使用：优先取容器中绑定的当前
-     * 请求实例，未绑定时回退到兼容层常量与调用方默认值。
+     * 请求实例，未绑定时返回调用方默认值。
      *
      * @param string|null $key 键名（module/controller/action），为 null 时返回全部
      * @param mixed $default 键不存在时的默认值
@@ -222,7 +189,7 @@ class Request
      * 唯一请求快照（与中间件、控制器读到的是同一份数据，测试可注入模拟请求），
      * 未绑定时回退到基于当前超全局变量构造的实例。
      *
-     * 与静态调用（Request::get() 等经 __callStatic 每次新建临时实例）的区别：
+     * 与静态入口 Request::current() 的区别：
      * 本方法始终指向贯穿本次请求的实例，不会丢失中间件附加的数据。
      *
      * @return static

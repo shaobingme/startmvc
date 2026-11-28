@@ -507,7 +507,7 @@ function model($name, $module = null)
  * 时才解析 X-Forwarded-For，否则返回 REMOTE_ADDR，防止伪造IP。
  */
 function get_ip() {
-	return \startmvc\core\Request::ip();
+	return \startmvc\core\Request::current()->ip();
 }
 
 /**
@@ -516,9 +516,6 @@ function get_ip() {
  * 返回贯穿本次请求的 Request 实例（容器中绑定的唯一快照，与控制器、
  * 中间件读到的是同一份数据，中间件附加的状态不会丢）；未绑定（纯 CLI /
  * 早期引导阶段）时回退为基于当前超全局变量构造的临时实例。
- *
- * 与静态调用 Request::get() 的区别：静态形式经 __callStatic 每次新建
- * 临时实例，会丢掉中间件附加的数据；request() 始终指向同一实例。
  *
  * 与 input() 的分工：request() 给请求对象本身（可链式调全部 API），
  * input('key') 是取值的极简语法糖。

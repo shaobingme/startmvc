@@ -13,14 +13,12 @@ namespace startmvc\core;
 /**
  * 路由器
  *
- * 统一的路由表 + 两种定义方式（均写在 config/route.php，可混用）：
- *   1. 流式 API（推荐）：直接调用 Router::get()/post()/group()/resource()
- *   2. 兼容旧配置：return 数组，由 loadLegacyConfig() 转译进同一张路由表
+ * 统一的路由表，定义方式为流式 API（写在 config/route.php）：
+ * Router::get()/post()/any()/group()/resource() 等。
  *
  * action 写法：
  *   'Home/User/show'  模块/控制器/方法（方法自动加 Action 后缀）
  *   Closure           闭包，匹配参数按序传入
- *   目标中的 $1/$2 引用会被替换为匹配参数（兼容旧配置写法）
  */
 class Router
 {
@@ -40,12 +38,6 @@ class Router
      * @var array
      */
     protected static $dynamicRoutes = [];
-
-    /**
-     * 原生正则路由：[method][] => ['regex' => string, 'action' => mixed, 'middleware' => array]
-     * @var array
-     */
-    protected static $rawRoutes = [];
 
     /**
      * 路由编译缓存是否启用（null 表示尚未读取配置）
@@ -82,17 +74,6 @@ class Router
         ':num' => '([0-9]+)',
         ':alpha' => '([a-zA-Z]+)',
         ':alphanum' => '([a-zA-Z0-9]+)',
-    ];
-
-    /**
-     * 旧配置简便占位符 → 内部占位符（兼容 (:num) 写法）
-     * @var array
-     */
-    protected static $legacyPatterns = [
-        '(:num)' => ':num',
-        '(:any)' => ':any',
-        '(:alpha)' => ':alpha',
-        '(:alnum)' => ':alphanum',
     ];
 
     /**
@@ -209,8 +190,8 @@ class Router
 
     /**
      * 添加路由规则
-     * @param string $method HTTP 方法，或 'ANY'（旧配置兼容，不限方法）
-     * @param string $uri 路由 URI；以 '^' 开头时视为原生正则（兼容旧 '/^...$/' 写法）
+     * @param string $method HTTP 方法，或 'ANY'（Router::any()，不限方法）
+     * @param string $uri 路由 URI（可含 :占位符）
      * @param mixed $action 控制器方法或闭包
      * @param array $middleware 路由级中间件
      * @return void
@@ -218,23 +199,10 @@ class Router
     protected static function addRoute($method, $uri, $action, $middleware = [])
     {
         $uri = trim((string)$uri, '/');
-
-        // 原生正则路由：不套前缀，按正则整串匹配
-        if (strpos($uri, '^') === 0) {
-            self::$rawRoutes[$method][] = [
-                'regex' => $uri,
-                'action' => $action,
-                'middleware' => $middleware,
-            ];
-            return;
-        }
-
         $uri = trim(self::$prefix . '/' . $uri, '/');
         if ($uri === '') {
             $uri = '/';
         }
-        // 统一旧简便占位符写法
-        $uri = strtr($uri, self::$legacyPatterns);
 
         $record = [
             'action' => $action,
@@ -257,10 +225,8 @@ class Router
     /**
      * 加载路由定义（每请求一次）
      *
-     * config/route.php 是唯一的路由定义文件，同时支持两种写法：
-     *   1. 流式 API：在 return 之前直接调用 Router::get()/group()/resource()（推荐）
-     *   2. 数组配置：return 一个二维数组（兼容旧版写法）
-     * 两种写法可混用，定义结果进入同一张路由表。
+     * config/route.php 是唯一的路由定义文件，使用流式 API：
+     * 在文件中直接调用 Router::get()/group()/resource() 等。
      *
      * 编译结果会落盘到 runtime/cache/routes.php：
      * 下次请求直接恢复已编译好的路由表，跳过配置文件执行与正则编译。
@@ -289,11 +255,8 @@ class Router
             return;
         }
 
-        // 加载路由配置：文件中 return 的数组按旧版格式转译进路由表
-        $legacy = Config::load('route');
-        if (is_array($legacy)) {
-            self::loadLegacyConfig($legacy);
-        }
+        // include 路由配置文件：其中的 Router::get() 等调用完成路由注册
+        Config::load('route');
 
         // 编译结果写盘，供后续请求直接复用
         self::saveCompiled();
@@ -374,14 +337,13 @@ class Router
             || ($cache['version'] ?? null) !== SM_VERSION
             || ($cache['mtime'] ?? null) !== self::routesMtime()
             || !isset($cache['static'], $cache['dynamic'], $cache['raw'])
-            || !is_array($cache['static']) || !is_array($cache['dynamic']) || !is_array($cache['raw'])
+            || !is_array($cache['static']) || !is_array($cache['dynamic'])
         ) {
             return false;
         }
 
         self::$staticRoutes = $cache['static'];
         self::$dynamicRoutes = $cache['dynamic'];
-        self::$rawRoutes = $cache['raw'];
         return true;
     }
 
@@ -414,7 +376,6 @@ class Router
             'mtime' => self::routesMtime(),
             'static' => self::$staticRoutes,
             'dynamic' => self::$dynamicRoutes,
-            'raw' => self::$rawRoutes,
         ];
 
         $content = "<?php\n"
@@ -445,7 +406,7 @@ class Router
      */
     protected static function isCacheable()
     {
-        foreach ([self::$staticRoutes, self::$dynamicRoutes, self::$rawRoutes] as $group) {
+        foreach ([self::$staticRoutes, self::$dynamicRoutes] as $group) {
             foreach ($group as $routes) {
                 foreach ($routes as $record) {
                     if (($record['action'] ?? null) instanceof \Closure) {
@@ -458,41 +419,11 @@ class Router
     }
 
     /**
-     * 将旧版 config/route.php 数组转译进统一路由表
-     *
-     * 旧格式：['pattern', 'home/article/index/$1']
-     * pattern 支持简便占位符 (:num) 和原生正则 '/^...$/' 两种写法；
-     * 旧配置不限请求方法，按 ANY 注册以保持行为一致。
-     *
-     * @param array $routes
-     * @return void
-     */
-    protected static function loadLegacyConfig(array $routes)
-    {
-        foreach ($routes as $route) {
-            if (!is_array($route) || count($route) < 2) {
-                continue;
-            }
-            list($pattern, $target) = $route;
-            $pattern = (string)$pattern;
-
-            // 原生正则写法 '/^...$/'：去掉两侧分隔符后注册
-            if (strlen($pattern) > 2 && $pattern[0] === '/' && substr($pattern, -1) === '/') {
-                self::addRoute('ANY', substr($pattern, 1, -1), $target);
-                continue;
-            }
-
-            self::addRoute('ANY', $pattern, $target);
-        }
-    }
-
-    /**
      * 根据 URI 和 HTTP 方法匹配路由
      *
-     * 三段式匹配，开销从低到高：
+     * 两段式匹配，开销从低到高：
      *   1. 静态表哈希精确匹配（零正则）
-     *   2. 原生正则路由
-     *   3. 占位符动态路由（正则已在注册期编译好）
+     *   2. 占位符动态路由（正则已在注册期编译好）
      *
      * @param string $uri 请求 URI（不含查询串，可含前后斜杠）
      * @param string $method HTTP 方法
@@ -509,7 +440,7 @@ class Router
             $method = 'GET';
         }
 
-        // 候选方法：精确方法优先，ANY 兜底（旧配置不限方法）
+        // 候选方法：精确方法优先，ANY 兜底（Router::any() 注册的不限方法路由）
         $candidates = $method === 'GET' ? ['GET', 'ANY'] : [$method, 'ANY'];
 
         // 1) 静态表精确匹配（哈希查找，零正则开销）
@@ -519,17 +450,7 @@ class Router
             }
         }
 
-        // 2) 原生正则路由（优先级高于内置占位符模式）
-        foreach ($candidates as $m) {
-            foreach (self::$rawRoutes[$m] ?? [] as $data) {
-                if (preg_match('#' . $data['regex'] . '#', $uri, $matches)) {
-                    array_shift($matches);
-                    return [$data, $matches];
-                }
-            }
-        }
-
-        // 3) 占位符模式匹配（正则由 addRoute 预编译，此处不再调用 compileToRegex）
+        // 2) 占位符模式匹配（正则由 addRoute 预编译，此处不再调用 compileToRegex）
         foreach ($candidates as $m) {
             foreach (self::$dynamicRoutes[$m] ?? [] as $data) {
                 if (preg_match($data['regex'], $uri, $matches)) {
@@ -550,26 +471,22 @@ class Router
      *
      * @return array [HTTP方法 => [['uri' => string, 'action' => mixed,
      *               'middleware' => array, 'type' => string], ...]]
-     *               type 取值：static（精确匹配）/ dynamic（占位符）/ raw（原生正则）
+     *               type 取值：static（精确匹配）/ dynamic（占位符）
      */
     public static function dump()
     {
         $tables = [
             'static' => self::$staticRoutes,
             'dynamic' => self::$dynamicRoutes,
-            'raw' => self::$rawRoutes,
         ];
 
         $result = [];
         foreach ($tables as $type => $table) {
             foreach ($table as $method => $routes) {
                 foreach ($routes as $key => $record) {
-                    // 三种表的键含义不同：静态表的键就是 URI；动态表另有 uri 键；
-                    // 原生正则表是自增键，只能拿编译后的正则代表
+                    // 静态表的键就是 URI；动态表另有 uri 键
                     if (isset($record['uri'])) {
                         $uri = $record['uri'];
-                    } elseif (isset($record['regex'])) {
-                        $uri = $record['regex'];
                     } else {
                         $uri = (string)$key;
                     }
@@ -623,15 +540,6 @@ class Router
 
         $action = trim((string)$action, '/');
 
-        // 目标中的 $1/$2 引用替换为匹配参数（兼容旧配置写法）
-        if ($params && strpos($action, '$') !== false) {
-            $action = preg_replace_callback('/\$(\d+)/', function ($m) use ($params) {
-                $i = (int)$m[1] - 1;
-                return isset($params[$i]) ? $params[$i] : '';
-            }, $action);
-            $params = [];
-        }
-
         $parts = array_values(array_filter(explode('/', $action), 'strlen'));
         $defaultModule = config('default_module') ?: 'home';
         $defaultController = config('default_controller') ?: 'Index';
@@ -656,13 +564,6 @@ class Router
             $request->setRouteContext($module, $controller, $method);
             $container->singleton(Request::class, $request);
         }
-
-        // 兼容层：常量仍供存量代码与模板直接读取。
-        // 注意 define() 只在该常量首次定义时生效，无法反映同一进程内的多次路由
-        // 解析（CLI 下会残留首次的值），新代码请改用 Request::currentRoute() 读取
-        if (!defined('MODULE')) define('MODULE', $module);
-        if (!defined('CONTROLLER')) define('CONTROLLER', $controller);
-        if (!defined('ACTION')) define('ACTION', $method);
 
         $class = APP_NAMESPACE . "\\{$module}\\controller\\{$controller}Controller";
         if (!class_exists($class)) {

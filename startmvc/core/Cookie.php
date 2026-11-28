@@ -128,7 +128,7 @@ class Cookie
         // secure：显式传入 > 配置值；'auto' 自动检测 HTTPS（与 Session 一致）
         $secure = $options['secure'] ?? ($cookieConfig['cookie_secure'] ?? 'auto');
         if ($secure === 'auto' || $secure === null) {
-            $secure = Request::isHttps();
+            $secure = Request::current()->isHttps();
         }
 
         $samesite = $options['samesite'] ?? ($cookieConfig['cookie_samesite'] ?? 'Lax');

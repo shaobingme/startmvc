@@ -19,7 +19,7 @@ namespace startmvc\core\db;
  * 执行的 SQL 不一样」。
  *
  * 为什么只覆盖 22 个而不覆盖全部：
- *   many/one/find/findOrFail/findMany/insertGetId/touch/toggle 这 8 个是包装
+ *   many/one/find/findMany/insertGetId/touch/toggle 这 7 个是包装
  *   方法，内部调的是 $this->get()/first()/insert()/update()/invert() ——
  *   PHP 动态绑定会自动落到本类的覆盖版本，覆盖它们反而是把包装逻辑复制一份。
  *

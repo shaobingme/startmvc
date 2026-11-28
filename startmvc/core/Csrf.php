@@ -107,13 +107,13 @@ class Csrf
 	private static function getRequestToken()
 	{
 		$tokenName = self::getTokenName();
-		$token = Request::post($tokenName);
+		$token = Request::current()->post($tokenName);
 
 		if ($token === null || $token === '') {
-			$token = Request::header('X-CSRF-TOKEN');
+			$token = Request::current()->header('X-CSRF-TOKEN');
 		}
 		if ($token === null || $token === '') {
-			$token = Request::header('X-XSRF-TOKEN');
+			$token = Request::current()->header('X-XSRF-TOKEN');
 		}
 
 		return is_string($token) ? $token : null;

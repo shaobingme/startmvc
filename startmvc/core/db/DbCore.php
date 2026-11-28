@@ -365,31 +365,34 @@ class DbCore implements DbInterface
      */
     public function table($table)
     {
-        // 上一条链设过表名却没执行（漏了执行器）时，残留的 where/limit/
-        // allowFullTable 会串到下一次查询并静默改错数据，开新链前清掉。
-        // 用 from 判据而非无条件 reset：select()/where() 前置写法（doc/40 支持）
-        // 此时还没设表名，状态属于当前链；执行过的链已被 query() 的 finally
-        // 清空，from 为 null，也不会走到这里。reset() 保留结果状态。
-        if ($this->from !== null) {
-            $this->reset();
-        }
+        // 每次返回全新的构建器：克隆单例（共享同一 PDO 句柄，事务语义不变）后
+        // 状态归零，链与链之间彻底隔离。此前的共享单例方案下，构建后、执行前
+        // 穿插执行其他查询（SHOW COLUMNS、聚合、原生 query 等），执行链的
+        // reset() 会把未执行链的 from/where/bindings 一并清掉 —— 轻则 get()
+        // 报"未指定查询表名"，重则残留绑定污染穿插的查询（HY093）。
+        //
+        // 注意：链必须从 Db::table() / Db::from() 开始；select()/where() 等在
+        // table() 之前调用的前置写法已废弃，其状态不带入新链（单例一并清零）。
+        $query = clone $this;
+        $query->reset();
+        $this->reset();
 
         $tables = is_array($table) ? $table : explode(',', $table);
 
         // FROM 重新定义，别名映射随之重建（join() 之后才设置的别名无效属预期：
         // ON 条件在 join() 调用时已即时完成前缀替换）
-        $this->tableAliases = [];
-        $this->tableAliasOf = [];
+        $query->tableAliases = [];
+        $query->tableAliasOf = [];
 
         $parts = [];
         foreach ($tables as $t) {
             // 记录别名（供原生 ON 条件补前缀时判断），再逐个校验表名（支持别名），防止表名注入
-            $this->collectTableAlias($t);
-            $parts[] = $this->parseTable($t);
+            $query->collectTableAlias($t);
+            $parts[] = $query->parseTable($t);
         }
-        $this->from = implode(', ', $parts);
+        $query->from = implode(', ', $parts);
 
-        return $this;
+        return $query;
     }
 
     /**
@@ -1763,23 +1766,8 @@ class DbCore implements DbInterface
     }
 
     /**
-     * 通过主键查找单条记录，找不到抛出异常
-     * 注：此方法是 find() 的便捷方法，等同于 find($id, $primaryKey, true)
-     * 
-     * @deprecated 2.0.0 建议使用 find($id, 'id', true) 代替
-     * @param mixed $id 主键值
-     * @param string $primaryKey 主键字段名，默认为'id'
-     * @throws \Exception 当记录不存在时
-     * @return mixed 返回找到的记录
-     */
-    public function findOrFail($id, $primaryKey = 'id')
-    {
-        return $this->find($id, $primaryKey, true);
-    }
-
-    /**
      * 通过主键查找多条记录
-     * 
+     *
      * @param array $ids 主键值数组
      * @param string $primaryKey 主键字段名，默认为'id'
      * @return array 返回找到的记录数组
