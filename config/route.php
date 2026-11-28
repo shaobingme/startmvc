@@ -9,9 +9,7 @@
  */
 
 /*
-自定义路由配置（唯一的路由定义文件，两种写法可混用，进入同一张路由表）
-
-一、流式 API（推荐）：在 return 之前直接调用 Router 静态方法
+自定义路由配置（唯一的路由定义文件，流式 API 写法）
 
 Router::get('/', 'Home/Index/index');
 Router::post('/login', 'Home/User/login');
@@ -33,18 +31,10 @@ Router::get('/welcome/:name', function($name) {
 // 单条路由应用中间件
 Router::get('/admin/setting', 'Admin/Index/setting', ['log']);
 
-二、数组配置（兼容旧版）：目标中的 $1、$2 会被替换为匹配参数
-
-return [
-    ['about', 'home/index/about'],                       // 精确匹配
-    ['article/(:num)', 'home/article/detail/$1'],        // /article/232
-    ['/^blog\/(\w+)\/(\d+)$/', 'home/blog/view/$1/$2'],  // 原生正则
-];
-
 说明：
-- 占位符：流式API用 :id/:num/:slug/:alpha/:alphanum/:any（Router::pattern 可自定义），
-  数组用 (:num)/(:any)/(:alpha)/(:alnum)，也支持 '/^...$/' 原生正则
-- 优先级：精确匹配 > 正则路由 > 内置模式
+- 占位符：:id/:num/:slug/:alpha/:alphanum/:any（Router::pattern 可自定义），
+  匹配参数按序传入目标方法
+- 优先级：精确匹配 > 占位符模式
 - URL后缀（如 .html）在路由匹配前自动剥离，规则中无需写后缀
 
 性能：
@@ -54,6 +44,6 @@ return [
   升级框架版本同样会失效。开关见 config/common.php 的 route_cache
 - 本文件中如出现闭包路由（不可序列化），路由缓存会自动跳过，不影响功能
 - 需要强制重建缓存时调用 Router::clearCache()，或直接删除 runtime/cache/routes.php
-*/
 
-return [];
+提示：php startmvc.php upgrade:check 可静态扫描项目里的旧版写法
+*/

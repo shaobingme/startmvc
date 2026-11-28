@@ -2279,12 +2279,18 @@ class DbCore implements DbInterface
     }
 
     /**
-     * 拦住旧的「第二参传 true 只返回 SQL」写法
+     * 拦住返回类型参数的误用
      *
-     * 这类参数已废弃。PHP 对用户函数的多余实参是静默忽略的，如果只是删掉参数，
-     * update($data, true) 会悄悄变成真执行——本意 dry-run 却写了库。必须主动抛。
+     * 两类历史坑：
+     *   1. 旧「第二参传 true 只返回 SQL」写法——PHP 对用户函数的多余实参是
+     *      静默忽略的，如果只是删掉参数，update($data, true) 会悄悄变成真
+     *      执行——本意 dry-run 却写了库。必须主动抛。
+     *   2. get()/first() 的第二参是 PDO fetch 类型，误把主键当 $type 传进来
+     *      （first($uid) 本意想 find()）时不会报错，只会静默改变取回行为。
+     *      对不在 PDO::FETCH_* 常量集合内的整数主动抛错（主键恰好落在
+     *      1~12 这类小值时无法与合法常量区分，属已知盲区）。
      *
-     * @param mixed  $flag   调用方传进来的开关值
+     * @param mixed  $flag   调用方传进来的参数值
      * @param string $method 方法名（用于提示语）
      * @return void
      * @throws \InvalidArgumentException
@@ -2296,6 +2302,32 @@ class DbCore implements DbInterface
                 $method . '(true) 已废弃，只看 SQL 请用 getSql()->' . $method . '(...)'
             );
         }
+
+        if (is_int($flag) && !in_array($flag, self::pdoFetchModes(), true)) {
+            throw new \InvalidArgumentException(
+                $method . '() 第二个参数是 PDO fetch 类型，' . $flag
+                . ' 不是有效的 FETCH_* 常量；按主键取一条请用 find($id)'
+            );
+        }
+    }
+
+    /**
+     * PDO::FETCH_* 常量值集合（进程内缓存一次反射结果）
+     *
+     * @return array
+     */
+    private static function pdoFetchModes()
+    {
+        static $modes = null;
+        if ($modes === null) {
+            $modes = [];
+            foreach ((new \ReflectionClass('PDO'))->getConstants() as $name => $value) {
+                if (strpos($name, 'FETCH_') === 0 && is_int($value)) {
+                    $modes[] = $value;
+                }
+            }
+        }
+        return $modes;
     }
 
     /**

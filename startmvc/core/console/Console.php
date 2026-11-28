@@ -15,6 +15,7 @@ use startmvc\core\console\commands\LogClear;
 use startmvc\core\console\commands\MakeController;
 use startmvc\core\console\commands\MakeModel;
 use startmvc\core\console\commands\RouteList;
+use startmvc\core\console\commands\UpgradeCheck;
 
 /**
  * 命令行内核
@@ -96,6 +97,7 @@ class Console
         $this->register('make:model', MakeModel::class);
         $this->register('cache:clear', CacheClear::class);
         $this->register('log:clear', LogClear::class);
+        $this->register('upgrade:check', UpgradeCheck::class);
         return $this;
     }
 
