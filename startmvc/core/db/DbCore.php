@@ -191,6 +191,16 @@ class DbCore implements DbInterface
     protected $connected = false;
 
     /**
+     * 表结构字段缓存：[原始表名 => [字段名, ...]]
+     *
+     * hasColumn() 用。放在实例属性而不是 static：不同连接（库/前缀）各存一份，
+     * 克隆体会带走一份快照（只读使用，无碍）；reset() 不清它——这是结构缓存，
+     * 不是构建器状态。
+     * @var array
+     */
+    protected $columnsCache = [];
+
+    /**
      * 数据库配置
      * @var array
      */
@@ -2328,6 +2338,91 @@ class DbCore implements DbInterface
             }
         }
         return $modes;
+    }
+
+    /**
+     * 判断表中是否存在某字段（带实例级缓存）
+     *
+     * 典型场景是"老表可能没有新字段，按有无字段切换 SQL 写法"。以往用户只能
+     * 自己执行 SHOW COLUMNS —— 直接挂在共享单例上会重置构建器状态，暗杀掉
+     * 已构建未执行的查询链（正是 table() 克隆新链要根治的问题），现在核心
+     * 内置：内部走 PDO 直查，完全不经过查询构建器，天然无此风险。
+     *
+     * @param string $table   表名（不含前缀，自动补）
+     * @param string $column  字段名
+     * @param bool   $refresh 强制重新检查（刚执行过 ALTER TABLE 时用）
+     * @return bool
+     * @throws \InvalidArgumentException 当前驱动不支持时
+     */
+    public function hasColumn($table, $column, $refresh = false)
+    {
+        if (!array_key_exists($table, $this->columnsCache) || $refresh) {
+            $this->columnsCache[$table] = $this->fetchColumnNames($table);
+        }
+        return in_array($column, $this->columnsCache[$table], true);
+    }
+
+    /**
+     * 读取表的全部字段名（直查 PDO，不经过构建器）
+     *
+     * @param string $table 表名（不含前缀，自动补）
+     * @return array 字段名列表；表不存在返回 []
+     * @throws \InvalidArgumentException 当前驱动不支持时
+     */
+    protected function fetchColumnNames($table)
+    {
+        $full = $this->parseTable($table);
+        $driver = strtolower((string)($this->config['type'] ?? 'mysql'));
+        $pdo = $this->connect();
+        $columns = [];
+
+        switch ($driver) {
+            case 'mysql':
+            case 'mariadb':
+                try {
+                    $rows = $pdo->query('SHOW COLUMNS FROM ' . $full)->fetchAll(\PDO::FETCH_ASSOC);
+                } catch (\PDOException $e) {
+                    if (strpos($e->getCode(), '42S02') === false) {
+                        throw $e; // 表不存在之外的错误照常抛出
+                    }
+                    $rows = []; // 表不存在：字段列表为空
+                }
+                foreach ($rows as $row) {
+                    $columns[] = $row['Field'];
+                }
+                break;
+
+            case 'sqlite':
+                foreach ($pdo->query('PRAGMA table_info(' . str_replace('`', '', $full) . ')')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                    $columns[] = $row['name'];
+                }
+                break;
+
+            case 'pgsql':
+                // 去掉 pgsql 不用的反引号包裹
+                $bare = trim($full, '`');
+                $stmt = $pdo->prepare('SELECT column_name FROM information_schema.columns WHERE table_name = ?');
+                $stmt->execute([$bare]);
+                foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                    $columns[] = $row['column_name'];
+                }
+                break;
+
+            case 'oracle':
+            case 'oci':
+                $bare = strtoupper(trim($full, '`'));
+                $stmt = $pdo->prepare('SELECT column_name FROM user_tab_columns WHERE table_name = :t');
+                $stmt->execute([':t' => $bare]);
+                foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                    $columns[] = $row['column_name'];
+                }
+                break;
+
+            default:
+                throw new \InvalidArgumentException('hasColumn() 暂不支持驱动：' . $driver);
+        }
+
+        return $columns;
     }
 
     /**
